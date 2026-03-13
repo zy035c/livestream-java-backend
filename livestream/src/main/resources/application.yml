@@ -1,0 +1,158 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+  tomcat:
+    threads:
+      max: 400
+      min-spare: 50
+    max-connections: 10000
+    accept-count: 200
+
+spring:
+  application:
+    name: livestream-pro
+
+  # ============================================================
+  # MySQL + HikariCP (面试考点: 连接池调优)
+  # ============================================================
+  datasource:
+    url: jdbc:mysql://localhost:3306/livestream?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: livestream
+    password: livestream123
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: LiveStreamHikariCP
+      minimum-idle: 10
+      maximum-pool-size: 50          # 面试: 核心数*2+磁盘数 经验公式
+      idle-timeout: 600000
+      connection-timeout: 30000
+      max-lifetime: 1800000
+      leak-detection-threshold: 60000  # 连接泄漏检测
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: false
+
+  # ============================================================
+  # Redis (via Redisson - 支持BloomFilter/分布式锁)
+  # ============================================================
+  redis:
+    host: localhost
+    port: 6379
+    timeout: 3000ms
+
+  # ============================================================
+  # RabbitMQ (面试考点: 死信队列/延迟消息/消息确认)
+  # ============================================================
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: livestream
+    password: livestream123
+    virtual-host: /
+    listener:
+      simple:
+        acknowledge-mode: manual       # 手动ACK (面试考点)
+        prefetch: 10                   # 每次预取10条消息
+        retry:
+          enabled: true
+          initial-interval: 1000ms
+          max-interval: 10000ms
+          multiplier: 2.0
+          max-attempts: 3
+    publisher-confirm-type: correlated  # 生产者确认
+    publisher-returns: true
+
+  # ============================================================
+  # Cache (Caffeine L1本地缓存)
+  # ============================================================
+  cache:
+    type: caffeine
+    caffeine:
+      spec: maximumSize=10000,expireAfterWrite=60s
+
+  # ============================================================
+  # MyBatis Plus
+  # ============================================================
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# ============================================================
+# JWT 配置
+# ============================================================
+jwt:
+  secret: "LiveStreamProSecretKey2024VeryLongSecretForHS256AlgorithmSecurity"
+  expiration: 86400000    # 24h
+  refresh-expiration: 604800000  # 7d
+
+# ============================================================
+# 直播间业务配置
+# ============================================================
+livestream:
+  room:
+    max-viewers-per-room: 50000    # Semaphore限流
+    comment-rate-limit: 5          # 每秒最多5条弹幕
+    comment-queue-size: 10000      # BlockingQueue容量
+  redis:
+    viewer-count-ttl: 3600         # 观看人数缓存1小时
+    room-info-ttl: 300             # 房间信息缓存5分钟
+    bloom-filter-expected-insertions: 1000000
+    bloom-filter-false-probability: 0.01
+  video:
+    chunk-size-kb: 64              # 模拟视频块大小
+    chunk-interval-ms: 100         # 视频块推送间隔
+
+# ============================================================
+# Resilience4j 熔断器配置
+# ============================================================
+resilience4j:
+  circuitbreaker:
+    instances:
+      giftService:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5s
+        permitted-number-of-calls-in-half-open-state: 3
+  ratelimiter:
+    instances:
+      commentApi:
+        limit-for-period: 100
+        limit-refresh-period: 1s
+        timeout-duration: 0s
+
+# ============================================================
+# Actuator + Prometheus 监控
+# ============================================================
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,threaddump,heapdump
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+logging:
+  level:
+    com.livestream: DEBUG
+    org.springframework.amqp: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
